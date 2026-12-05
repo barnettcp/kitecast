@@ -32,6 +32,6 @@ pythonpath = ["."]
 include = ["cogs*"]
 
 [tool.setuptools]
-py-modules = ["bot", "config", "database"]
+py-modules = ["bot", "config", "database", "locations"]
 
 

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "locations": [
+    {
+      "id": "example-point",
+      "name": "Example Point",
+      "region": "Example Region",
+      "active": true,
+      "latitude": null,
+      "longitude": null,
+      "noaa_station_id": null
+    }
+  ]
+}
