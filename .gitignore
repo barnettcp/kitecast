@@ -31,3 +31,6 @@ kitecast_initial_spec.md
 
 # Service Files
 *.service
+
+# Local and planning files
+.local/
