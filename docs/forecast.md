@@ -43,7 +43,11 @@ Called automatically by discord.py when the cog is removed (e.g. during a hot-re
 
 ### `ForecastCog.daily_forecast()`
 
-A `@tasks.loop` that fires once per day at **20:00 US/Pacific** (handles daylight saving time automatically via `zoneinfo`). Posts a "Spots for Tomorrow" embed to `SESSION_CHANNEL_ID`.
+A `@tasks.loop` that can fire once per day at **20:00 US/Pacific** (handles
+daylight saving time automatically via `zoneinfo`) and post a "Spots for
+Tomorrow" embed to `SESSION_CHANNEL_ID`. The scheduler starts only when
+`FORECAST_ENABLED=true`; it is off by default so the placeholder cannot post
+during pilot testing. The on-demand `/forecast` command remains a stub.
 
 **Phase 3 replacement plan** (documented in the source docstring):
 

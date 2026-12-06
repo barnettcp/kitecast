@@ -268,6 +268,12 @@ class SessionModal(discord.ui.Modal, title="Log Your Session"):
 
         try:
             await database.insert_session(data)
+        except database.LocationNotActiveError:
+            await interaction.response.send_message(
+                "That location is no longer available. Please restart `/logsession`.",
+                ephemeral=True,
+            )
+            return
         except Exception:
             await interaction.response.send_message(
                 "Failed to save your session. Please try again.",
@@ -421,7 +427,11 @@ class SessionFlowView(discord.ui.View):
 
         self.location_names = {loc["id"]: loc["name"] for loc in locations}
         location_options = [
-            discord.SelectOption(label=loc["name"], value=loc["id"])
+            discord.SelectOption(
+                label=loc["name"],
+                value=loc["id"],
+                description=loc["region"],
+            )
             for loc in locations
         ]
         self.add_item(TrackingSelect("location_id",        placeholder="Select a location…",  options=location_options, row=0))
@@ -524,6 +534,12 @@ class SessionCog(commands.Cog):
         is saved and a public embed is posted to ``#session-log``.
         """
         locations = await database.fetch_locations()
+        if not locations:
+            await interaction.response.send_message(
+                "No locations are currently active. Please contact the server operator.",
+                ephemeral=True,
+            )
+            return
         view = SessionFlowView(locations)
         await interaction.response.send_message(
             "**Step 1 of 2** — Select your location and board setup:",

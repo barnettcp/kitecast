@@ -85,6 +85,7 @@ database history.
 | `GUILD_ID` | Server ID — used to sync slash commands instantly during development |
 | `DB_PATH` | Path to the SQLite file, e.g. `data/kitebot.db` |
 | `LOCATIONS_PATH` | Path to the private, versioned location JSON file |
+| `FORECAST_ENABLED` | `true` starts scheduled placeholder forecasts; defaults to `false` |
 
 ---
 
