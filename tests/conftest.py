@@ -5,12 +5,14 @@ Environment variables are set at module level — before any project module is
 imported — so that config._require() does not raise on missing .env values.
 """
 import os
+import json
 
 # Must precede all project imports so config._require() succeeds.
 os.environ.setdefault("DISCORD_TOKEN", "test-token")
 os.environ.setdefault("SESSION_CHANNEL_ID", "111111111111111111")
 os.environ.setdefault("GUILD_ID", "222222222222222222")
 os.environ.setdefault("DB_PATH", "data/test.db")  # overridden per-test by the db fixture
+os.environ.setdefault("LOCATIONS_PATH", ".locations.example.json")
 
 import pytest
 import pytest_asyncio
@@ -27,7 +29,7 @@ GUILD_ID_INT = int(os.environ["GUILD_ID"])
 _SAMPLE_SESSION: dict = {
     "discord_user_id":     "100000000000000001",
     "discord_username":    "TestUser",
-    "location":            "Magnuson Park",
+    "location_id":         "example-point",
     "session_date":        "2026-05-14",
     "session_time":        "14:00",
     "duration_minutes":    90,
@@ -47,7 +49,37 @@ _SAMPLE_SESSION: dict = {
 async def db(tmp_path, monkeypatch):
     """Initialise a fresh in-directory database for each test, then tear it down."""
     db_path = str(tmp_path / "test.db")
+    locations_path = tmp_path / ".locations.json"
+    locations_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "locations": [
+                    {
+                        "id": "example-point",
+                        "name": "Example Point",
+                        "region": "Example Region",
+                        "active": True,
+                        "latitude": 48.1234,
+                        "longitude": -122.1234,
+                        "noaa_station_id": None,
+                    },
+                    {
+                        "id": "inactive-point",
+                        "name": "Inactive Point",
+                        "region": "Example Region",
+                        "active": False,
+                        "latitude": None,
+                        "longitude": None,
+                        "noaa_station_id": None,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(database, "DB_PATH", db_path)
+    monkeypatch.setattr(database, "LOCATIONS_PATH", str(locations_path))
     await database.init_db()
     return db_path
 

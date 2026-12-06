@@ -3,6 +3,7 @@ Tests for database.py — all SQL functions exercised against an in-memory
 SQLite database via the `db` fixture from conftest.py.
 """
 from datetime import datetime
+import json
 
 import aiosqlite
 import pytest
@@ -33,16 +34,15 @@ async def test_init_db_creates_locations_table(db):
 
 
 async def test_init_db_seeds_all_locations(db):
-    """All 8 hardcoded locations should be present after init."""
-    locations = await database.fetch_locations()
-    assert len(locations) == 8
+    locations = await database.fetch_locations(active_only=False)
+    assert len(locations) == 2
 
 
 async def test_init_db_is_idempotent(db):
     """Calling init_db a second time must not duplicate the seed data."""
     await database.init_db()
-    locations = await database.fetch_locations()
-    assert len(locations) == 8
+    locations = await database.fetch_locations(active_only=False)
+    assert len(locations) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +59,8 @@ async def test_insert_session_persists_data(db, sample_session):
     await database.insert_session(sample_session)
     rows = await database.fetch_user_sessions(sample_session["discord_user_id"])
     assert len(rows) == 1
-    assert rows[0]["location"] == "Magnuson Park"
+    assert rows[0]["location"] == "Example Point"
+    assert rows[0]["location_id"] == "example-point"
     assert rows[0]["conditions_rating"] == 4
     assert rows[0]["board_type"] == "twin_tip"
 
@@ -78,6 +79,13 @@ async def test_insert_session_optional_fields_nullable(db, sample_session):
     sample_session["notes"] = None
     row_id = await database.insert_session(sample_session)
     assert row_id > 0
+
+
+async def test_insert_session_rejects_inactive_location(db, sample_session):
+    sample_session["location_id"] = "inactive-point"
+
+    with pytest.raises(database.LocationNotActiveError, match="not available"):
+        await database.insert_session(sample_session)
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +194,7 @@ async def test_fetch_leaderboard_respects_limit(db, sample_session):
 
 async def test_fetch_locations_returns_all_spots(db):
     locations = await database.fetch_locations()
-    assert len(locations) == 8
+    assert [location["id"] for location in locations] == ["example-point"]
 
 
 async def test_fetch_locations_ordered_alphabetically(db):
@@ -195,17 +203,146 @@ async def test_fetch_locations_ordered_alphabetically(db):
     assert names == sorted(names)
 
 
-async def test_fetch_locations_drano_lake_has_no_noaa_station(db):
-    """Drano Lake is a freshwater lake and should have a NULL noaa_station_id."""
-    locations = await database.fetch_locations()
-    drano = next((loc for loc in locations if loc["name"] == "Drano Lake"), None)
-    assert drano is not None
-    assert drano["noaa_station_id"] is None
+async def test_fetch_locations_can_include_inactive_spots(db):
+    locations = await database.fetch_locations(active_only=False)
+    assert {location["id"] for location in locations} == {
+        "example-point",
+        "inactive-point",
+    }
 
 
 async def test_fetch_locations_required_fields_present(db):
     locations = await database.fetch_locations()
     for loc in locations:
         assert loc.get("name")
-        assert loc.get("latitude") is not None
-        assert loc.get("longitude") is not None
+        assert loc.get("id")
+        assert loc.get("region")
+
+
+async def test_sync_locations_adds_updates_and_preserves_missing(
+    db, monkeypatch
+):
+    path = database.LOCATIONS_PATH
+    document = {
+        "version": 1,
+        "locations": [
+            {
+                "id": "example-point",
+                "name": "Renamed Example Point",
+                "region": "Updated Region",
+                "active": True,
+                "latitude": 48.1234,
+                "longitude": -122.1234,
+                "noaa_station_id": None,
+            },
+            {
+                "id": "new-point",
+                "name": "New Point",
+                "region": "New Region",
+                "active": True,
+                "latitude": None,
+                "longitude": None,
+                "noaa_station_id": None,
+            },
+        ],
+    }
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(document, file)
+
+    result = await database.sync_locations()
+
+    assert result.added == ("new-point",)
+    assert result.updated == ("example-point",)
+    assert result.missing_from_config == ("inactive-point",)
+    locations = {item["id"]: item for item in await database.fetch_locations(active_only=False)}
+    assert locations["example-point"]["name"] == "Renamed Example Point"
+    assert locations["inactive-point"]["active"] == 0
+    assert "new-point" in locations
+
+
+async def test_sync_locations_dry_run_does_not_write(db):
+    with open(database.LOCATIONS_PATH, encoding="utf-8") as file:
+        document = json.load(file)
+    document["locations"].append(
+        {
+            "id": "new-point",
+            "name": "New Point",
+            "region": "New Region",
+            "active": True,
+            "latitude": None,
+            "longitude": None,
+            "noaa_station_id": None,
+        }
+    )
+    with open(database.LOCATIONS_PATH, "w", encoding="utf-8") as file:
+        json.dump(document, file)
+
+    result = await database.sync_locations(dry_run=True)
+
+    assert result.added == ("new-point",)
+    assert "new-point" not in {
+        location["id"]
+        for location in await database.fetch_locations(active_only=False)
+    }
+
+
+async def test_sync_locations_rejects_name_assigned_to_another_id(db):
+    with open(database.LOCATIONS_PATH, encoding="utf-8") as file:
+        document = json.load(file)
+    document["locations"] = [
+        {
+            **document["locations"][0],
+            "id": "replacement-point",
+        }
+    ]
+
+    with open(database.LOCATIONS_PATH, "w", encoding="utf-8") as file:
+        json.dump(document, file)
+
+    with pytest.raises(database.LocationSyncError, match="already assigned"):
+        await database.sync_locations()
+
+
+async def test_ordinary_startup_does_not_reconcile_changed_file(db):
+    with open(database.LOCATIONS_PATH, encoding="utf-8") as file:
+        document = json.load(file)
+    document["locations"].append(
+        {
+            "id": "new-point",
+            "name": "New Point",
+            "region": "New Region",
+            "active": True,
+            "latitude": None,
+            "longitude": None,
+            "noaa_station_id": None,
+        }
+    )
+    with open(database.LOCATIONS_PATH, "w", encoding="utf-8") as file:
+        json.dump(document, file)
+
+    await database.init_db()
+
+    assert "new-point" not in {
+        location["id"]
+        for location in await database.fetch_locations(active_only=False)
+    }
+
+
+async def test_legacy_database_schema_is_rejected(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "legacy.db")
+    monkeypatch.setattr(database, "DB_PATH", db_path)
+    async with aiosqlite.connect(db_path) as connection:
+        await connection.execute(
+            """
+            CREATE TABLE locations (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL
+            )
+            """
+        )
+        await connection.commit()
+
+    with pytest.raises(database.DatabaseSchemaError, match="Recreate"):
+        await database.init_db()
