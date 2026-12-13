@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from config import GUILD_ID, SESSION_CHANNEL_ID
+from config import FORECAST_ENABLED, GUILD_ID, SESSION_CHANNEL_ID
 
 
 def _guild_check(interaction: discord.Interaction) -> bool:
@@ -31,11 +31,13 @@ class ForecastCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         """Store the bot reference and start the daily scheduler loop."""
         self.bot = bot
-        self.daily_forecast.start()
+        if FORECAST_ENABLED:
+            self.daily_forecast.start()
 
     def cog_unload(self):
         """Cancel the background task when the cog is unloaded."""
-        self.daily_forecast.cancel()
+        if self.daily_forecast.is_running():
+            self.daily_forecast.cancel()
 
     async def cog_app_command_error(
         self,

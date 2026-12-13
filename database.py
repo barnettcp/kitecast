@@ -1,22 +1,34 @@
+import argparse
 import os
+from dataclasses import dataclass
 
 import aiosqlite
 
-from config import DB_PATH
+from config import DB_PATH, LOCATIONS_PATH
+from locations import Location, LocationConfigError, load_locations
 
-# Seed data for locations table. Drano Lake has no NOAA station (freshwater lake;
-# tides are not applicable). noaa_station_id is NULL for this location. Phase 2
-# enrichment must check `noaa_station_id IS NULL` and skip NOAA calls for it.
-_LOCATIONS = [
-    ("Magnuson Park",       "Seattle",        47.6814, -122.2538, "9447130"),
-    ("Cama Beach",          "Camano Island",  48.1304, -122.5076, "9448576"),
-    ("Howarth Park",        "Everett",        47.9879, -122.2443, "9447130"),
-    ("Point Hudson",        "Port Townsend",  48.1135, -122.7598, "9444900"),
-    ("Titlow Beach",        "Tacoma",         47.2557, -122.5419, "9446484"),
-    ("Kopachuck State Park","Gig Harbor",     47.3301, -122.6577, "9446484"),
-    ("Larrabee State Park", "Bellingham",     48.6549, -122.4887, "9449880"),
-    ("Drano Lake",          "Columbia Gorge", 45.7143, -121.7376, None),
-]
+
+class DatabaseSchemaError(RuntimeError):
+    """Raised when an existing database cannot be upgraded safely."""
+
+
+class LocationSyncError(RuntimeError):
+    """Raised when a location configuration cannot be synchronized safely."""
+
+
+class LocationNotActiveError(ValueError):
+    """Raised when a session references a missing or inactive location."""
+
+
+@dataclass(frozen=True)
+class LocationSyncResult:
+    """Summary of an explicit location synchronization."""
+
+    added: tuple[str, ...]
+    updated: tuple[str, ...]
+    unchanged: tuple[str, ...]
+    missing_from_config: tuple[str, ...]
+    dry_run: bool
 
 
 async def init_db() -> None:
@@ -34,12 +46,14 @@ async def init_db() -> None:
         os.makedirs(db_dir, exist_ok=True)
 
     async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        await _validate_schema(db)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 id                    INTEGER PRIMARY KEY,
                 discord_user_id       TEXT    NOT NULL,
                 discord_username      TEXT    NOT NULL,
-                location              TEXT    NOT NULL,
+                location_id           TEXT    NOT NULL REFERENCES locations(id),
                 session_date          TEXT    NOT NULL,
                 session_time          TEXT,
                 duration_minutes      INTEGER,
@@ -60,27 +74,26 @@ async def init_db() -> None:
 
         await db.execute("""
             CREATE TABLE IF NOT EXISTS locations (
-                id              INTEGER PRIMARY KEY,
+                id              TEXT PRIMARY KEY,
                 name            TEXT    NOT NULL UNIQUE,
-                region          TEXT,
+                state           TEXT    NOT NULL,
+                region          TEXT    NOT NULL,
+                skill_level     TEXT    NOT NULL,
+                water_type      TEXT    NOT NULL,
+                active          INTEGER NOT NULL DEFAULT 1,
                 latitude        REAL    NOT NULL,
-                longitude       REAL    NOT NULL,
-                noaa_station_id TEXT
+                longitude       REAL    NOT NULL
             )
         """)
 
-        # Seed only on first run
+        await _validate_schema(db)
+
         async with db.execute("SELECT COUNT(*) FROM locations") as cursor:
             (count,) = await cursor.fetchone()
 
         if count == 0:
-            await db.executemany(
-                """
-                INSERT INTO locations (name, region, latitude, longitude, noaa_station_id)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                _LOCATIONS,
-            )
+            configured_locations = load_locations(LOCATIONS_PATH)
+            await _insert_locations(db, configured_locations)
 
         await db.commit()
 
@@ -99,15 +112,25 @@ async def insert_session(data: dict) -> int:
         The ``rowid`` / ``id`` of the newly inserted row.
     """
     async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
+        async with db.execute(
+            "SELECT active FROM locations WHERE id = ?",
+            (data["location_id"],),
+        ) as cursor:
+            location = await cursor.fetchone()
+        if location is None or not location[0]:
+            raise LocationNotActiveError(
+                f"Location {data['location_id']!r} is not available for new sessions"
+            )
         cursor = await db.execute(
             """
             INSERT INTO sessions (
-                discord_user_id, discord_username, location, session_date,
+                discord_user_id, discord_username, location_id, session_date,
                 session_time, duration_minutes, kite_size_m, board_type,
                 wind_speed_estimate, wind_direction, tide_state,
                 beginner_friendly, conditions_rating, notes, logged_at
             ) VALUES (
-                :discord_user_id, :discord_username, :location, :session_date,
+                :discord_user_id, :discord_username, :location_id, :session_date,
                 :session_time, :duration_minutes, :kite_size_m, :board_type,
                 :wind_speed_estimate, :wind_direction, :tide_state,
                 :beginner_friendly, :conditions_rating, :notes, :logged_at
@@ -138,9 +161,11 @@ async def fetch_user_sessions(discord_user_id: str, limit: int = 5) -> list[dict
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
-            SELECT * FROM sessions
-            WHERE discord_user_id = ?
-            ORDER BY session_date DESC, logged_at DESC
+            SELECT sessions.*, locations.name AS location
+            FROM sessions
+            JOIN locations ON locations.id = sessions.location_id
+            WHERE sessions.discord_user_id = ?
+            ORDER BY sessions.session_date DESC, sessions.logged_at DESC
             LIMIT ?
             """,
             (discord_user_id, limit),
@@ -167,9 +192,11 @@ async def fetch_leaderboard(limit: int = 5) -> list[dict]:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
-            SELECT * FROM sessions
-            WHERE strftime('%Y-%m', session_date) = strftime('%Y-%m', 'now')
-            ORDER BY conditions_rating DESC, logged_at DESC
+            SELECT sessions.*, locations.name AS location
+            FROM sessions
+            JOIN locations ON locations.id = sessions.location_id
+            WHERE strftime('%Y-%m', sessions.session_date) = strftime('%Y-%m', 'now')
+            ORDER BY sessions.conditions_rating DESC, sessions.logged_at DESC
             LIMIT ?
             """,
             (limit,),
@@ -178,7 +205,7 @@ async def fetch_leaderboard(limit: int = 5) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def fetch_locations() -> list[dict]:
+async def fetch_locations(*, active_only: bool = True) -> list[dict]:
     """Return all approved kite spots from the ``locations`` table.
 
     Results are ordered alphabetically by name, which is also the order
@@ -189,6 +216,199 @@ async def fetch_locations() -> list[dict]:
     """
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute("SELECT * FROM locations ORDER BY name") as cursor:
+        query = "SELECT * FROM locations"
+        parameters: tuple = ()
+        if active_only:
+            query += " WHERE active = 1"
+        query += " ORDER BY name"
+        async with db.execute(query, parameters) as cursor:
             rows = await cursor.fetchall()
     return [dict(r) for r in rows]
+
+
+async def sync_locations(*, dry_run: bool = False) -> LocationSyncResult:
+    """Explicitly reconcile database locations with the configured JSON.
+
+    Existing locations are matched by immutable ID. Records absent from the
+    configuration are retained and reported; they are never deleted by sync.
+    """
+    configured = load_locations(LOCATIONS_PATH)
+    configured_by_id = {location.id: location for location in configured}
+    configured_names = {location.name: location.id for location in configured}
+
+    if len(configured_names) != len(configured):
+        raise LocationSyncError("Configured location names must be unique")
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("PRAGMA foreign_keys = ON")
+        await _validate_schema(db)
+        async with db.execute("SELECT * FROM locations") as cursor:
+            existing_rows = await cursor.fetchall()
+
+        existing = {row["id"]: dict(row) for row in existing_rows}
+        added: list[str] = []
+        updated: list[str] = []
+        unchanged: list[str] = []
+
+        for location in configured:
+            conflicting_id = next(
+                (
+                    row["id"]
+                    for row in existing_rows
+                    if row["name"] == location.name and row["id"] != location.id
+                ),
+                None,
+            )
+            if conflicting_id is not None:
+                raise LocationSyncError(
+                    f"Location name {location.name!r} is already assigned to "
+                    f"ID {conflicting_id!r}; it cannot be assigned to "
+                    f"{location.id!r}"
+                )
+
+            current = existing.get(location.id)
+            if current is None:
+                added.append(location.id)
+                if not dry_run:
+                    await _insert_location(db, location)
+                continue
+
+            if _location_values(current) == _location_values(location.as_dict()):
+                unchanged.append(location.id)
+                continue
+
+            updated.append(location.id)
+            if not dry_run:
+                await db.execute(
+                    """
+                    UPDATE locations
+                    SET name = :name,
+                        region = :region,
+                        state = :state,
+                        skill_level = :skill_level,
+                        water_type = :water_type,
+                        active = :active,
+                        latitude = :latitude,
+                        longitude = :longitude
+                    WHERE id = :id
+                    """,
+                    location.as_dict(),
+                )
+
+        missing = tuple(
+            sorted(location_id for location_id in existing if location_id not in configured_by_id)
+        )
+        if not dry_run:
+            await db.commit()
+
+    return LocationSyncResult(
+        added=tuple(added),
+        updated=tuple(updated),
+        unchanged=tuple(unchanged),
+        missing_from_config=missing,
+        dry_run=dry_run,
+    )
+
+
+async def _validate_schema(db: aiosqlite.Connection) -> None:
+    required = {
+        "locations": {
+            "id",
+            "name",
+            "state",
+            "region",
+            "skill_level",
+            "water_type",
+            "active",
+            "latitude",
+            "longitude",
+        },
+        "sessions": {
+            "id",
+            "discord_user_id",
+            "discord_username",
+            "location_id",
+            "session_date",
+        },
+    }
+    for table, expected in required.items():
+        async with db.execute(f"PRAGMA table_info({table})") as cursor:
+            columns = {row[1] for row in await cursor.fetchall()}
+        if columns and not expected.issubset(columns):
+            raise DatabaseSchemaError(
+                f"Database schema for {table!r} is from an older pilot. "
+                f"Recreate {DB_PATH!r} to use stable location IDs."
+            )
+
+
+async def _insert_locations(
+    db: aiosqlite.Connection, configured_locations: list[Location]
+) -> None:
+    for location in configured_locations:
+        await _insert_location(db, location)
+
+
+async def _insert_location(db: aiosqlite.Connection, location: Location) -> None:
+    await db.execute(
+        """
+        INSERT INTO locations (
+            id, name, state, region, skill_level, water_type, active,
+            latitude, longitude
+        ) VALUES (
+            :id, :name, :state, :region, :skill_level, :water_type, :active,
+            :latitude, :longitude
+        )
+        """,
+        location.as_dict(),
+    )
+
+
+def _location_values(value: dict) -> tuple:
+    return (
+        value["name"],
+        value["state"],
+        value["region"],
+        value["skill_level"],
+        value["water_type"],
+        bool(value["active"]),
+        value["latitude"],
+        value["longitude"],
+    )
+
+
+def main() -> None:
+    """Run database maintenance commands."""
+    import asyncio
+
+    parser = argparse.ArgumentParser(description="KiteCast database maintenance")
+    parser.add_argument(
+        "command",
+        choices=("sync-locations",),
+        help="Maintenance command to run",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report changes without applying them",
+    )
+    args = parser.parse_args()
+
+    try:
+        result = asyncio.run(sync_locations(dry_run=args.dry_run))
+    except (LocationConfigError, DatabaseSchemaError, LocationSyncError) as exc:
+        parser.error(str(exc))
+
+    action = "Would add" if result.dry_run else "Added"
+    print(f"{action}: {', '.join(result.added) or 'none'}")
+    action = "Would update" if result.dry_run else "Updated"
+    print(f"{action}: {', '.join(result.updated) or 'none'}")
+    print(f"Unchanged: {', '.join(result.unchanged) or 'none'}")
+    print(
+        "Missing from configuration (retained): "
+        f"{', '.join(result.missing_from_config) or 'none'}"
+    )
+
+
+if __name__ == "__main__":
+    main()

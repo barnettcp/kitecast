@@ -251,7 +251,7 @@ class SessionModal(discord.ui.Modal, title="Log Your Session"):
         data = {
             "discord_user_id":    str(interaction.user.id),
             "discord_username":   interaction.user.display_name,
-            "location":           self.select_data["location"],
+            "location_id":        self.select_data["location_id"],
             "session_date":       self.session_date.value,
             "session_time":       self.session_time.value.strip() or None,
             "duration_minutes":   duration,
@@ -268,6 +268,12 @@ class SessionModal(discord.ui.Modal, title="Log Your Session"):
 
         try:
             await database.insert_session(data)
+        except database.LocationNotActiveError:
+            await interaction.response.send_message(
+                "That location is no longer available. Please restart `/logsession`.",
+                ephemeral=True,
+            )
+            return
         except Exception:
             await interaction.response.send_message(
                 "Failed to save your session. Please try again.",
@@ -279,7 +285,7 @@ class SessionModal(discord.ui.Modal, title="Log Your Session"):
         rating = data["conditions_rating"]
         embed = discord.Embed(
             title=(
-                f"{_rating_emoji(rating)} Session at {data['location']}"
+                f"{_rating_emoji(rating)} Session at {self.select_data['location']}"
                 f" — logged by {interaction.user.display_name}"
             ),
             color=_rating_color(rating),
@@ -414,16 +420,21 @@ class SessionFlowView(discord.ui.View):
         self.message: discord.Message | None = None
 
         # Tracked values
-        self.location: str | None = None
+        self.location_id: str | None = None
         self.board_type: str | None = None
         self.wind_speed_estimate: str | None = None
         self.wind_direction: str | None = None
 
+        self.location_names = {loc["id"]: loc["name"] for loc in locations}
         location_options = [
-            discord.SelectOption(label=loc["name"], value=loc["name"])
+            discord.SelectOption(
+                label=loc["name"],
+                value=loc["id"],
+                description=loc["region"],
+            )
             for loc in locations
         ]
-        self.add_item(TrackingSelect("location",           placeholder="Select a location…",  options=location_options, row=0))
+        self.add_item(TrackingSelect("location_id",        placeholder="Select a location…",  options=location_options, row=0))
         self.add_item(TrackingSelect("board_type",         placeholder="Select board type…",   options=_BOARD_TYPES,     row=1))
         self.add_item(TrackingSelect("wind_speed_estimate",placeholder="Wind speed…",          options=_WIND_SPEEDS,     row=2))
         self.add_item(TrackingSelect("wind_direction",     placeholder="Wind direction…",       options=_WIND_DIRECTIONS, row=3))
@@ -438,7 +449,7 @@ class SessionFlowView(discord.ui.View):
         """
         missing = [
             name for name, val in (
-                ("Location",       self.location),
+                ("Location",       self.location_id),
                 ("Board Type",     self.board_type),
                 ("Wind Speed",     self.wind_speed_estimate),
                 ("Wind Direction", self.wind_direction),
@@ -453,7 +464,8 @@ class SessionFlowView(discord.ui.View):
             return
 
         page1_data = {
-            "location":            self.location,
+            "location_id":         self.location_id,
+            "location":            self.location_names[self.location_id],
             "board_type":          self.board_type,
             "wind_speed_estimate": self.wind_speed_estimate,
             "wind_direction":      self.wind_direction,
@@ -522,6 +534,12 @@ class SessionCog(commands.Cog):
         is saved and a public embed is posted to ``#session-log``.
         """
         locations = await database.fetch_locations()
+        if not locations:
+            await interaction.response.send_message(
+                "No locations are currently active. Please contact the server operator.",
+                ephemeral=True,
+            )
+            return
         view = SessionFlowView(locations)
         await interaction.response.send_message(
             "**Step 1 of 2** — Select your location and board setup:",

@@ -45,7 +45,11 @@ uv pip install -r requirements.txt
 
 # Configure secrets
 cp .env.example .env
-# Edit .env and fill in DISCORD_TOKEN, SESSION_CHANNEL_ID, GUILD_ID, DB_PATH
+# Edit .env and fill in DISCORD_TOKEN, SESSION_CHANNEL_ID, GUILD_ID,
+# DB_PATH, and LOCATIONS_PATH
+
+cp .locations.example.json .locations.json
+# Replace the synthetic example with the server's location list.
 ```
 
 Set `DB_PATH=data/kitebot.db` in `.env` for local development.
@@ -54,7 +58,23 @@ Set `DB_PATH=data/kitebot.db` in `.env` for local development.
 python bot.py
 ```
 
-On first run, the bot creates the SQLite database and seeds the locations table automatically.
+On first run, the bot creates the SQLite database and seeds the locations
+table from `LOCATIONS_PATH`. The version 2 location records include immutable
+ID, name, state, region, skill level, water type, active status, latitude, and
+longitude. NOAA station IDs are intentionally deferred. Normal restarts do not
+reconcile later file changes.
+
+After changing `.locations.json`, preview the explicit synchronization before
+applying it:
+
+```bash
+python -m database sync-locations --dry-run
+python -m database sync-locations
+```
+
+Synchronization matches locations by stable ID. It adds or updates configured
+records, reports records missing from the file, and never silently deletes
+database history.
 
 ---
 
@@ -66,6 +86,8 @@ On first run, the bot creates the SQLite database and seeds the locations table 
 | `SESSION_CHANNEL_ID` | Channel ID for `#session-log` |
 | `GUILD_ID` | Server ID — used to sync slash commands instantly during development |
 | `DB_PATH` | Path to the SQLite file, e.g. `data/kitebot.db` |
+| `LOCATIONS_PATH` | Path to the private, versioned location JSON file |
+| `FORECAST_ENABLED` | `true` starts scheduled placeholder forecasts; defaults to `false` |
 
 ---
 

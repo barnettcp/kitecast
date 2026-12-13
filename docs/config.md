@@ -33,6 +33,8 @@ These are set once at import time. All other modules import from here rather tha
 | `SESSION_CHANNEL_ID` | `int` | `SESSION_CHANNEL_ID` | Channel ID for `#session-log`; cast to `int` because discord.py expects integer snowflake IDs |
 | `GUILD_ID` | `int` | `GUILD_ID` | Server (guild) ID; used to sync slash commands instantly during development |
 | `DB_PATH` | `str` | `DB_PATH` | Filesystem path to the SQLite database file (e.g. `data/kitebot.db`) |
+| `LOCATIONS_PATH` | `str` | `LOCATIONS_PATH` | Path to the versioned community location JSON file |
+| `FORECAST_ENABLED` | `bool` | `FORECAST_ENABLED` | Whether to start the daily forecast scheduler; defaults to `false` |
 
 ---
 
@@ -46,12 +48,14 @@ See `.env.example` in the repo root for a ready-to-copy template.
 | `SESSION_CHANNEL_ID` | `1234567890123456789` | Right-click `#session-log` → Copy Channel ID |
 | `GUILD_ID` | `9876543210987654321` | Right-click server icon → Copy Server ID |
 | `DB_PATH` | `data/kitebot.db` | Use a relative path for local dev; absolute path on the server |
+| `LOCATIONS_PATH` | `.locations.json` | Keep this file untracked; copy `.locations.example.json` to start |
+| `FORECAST_ENABLED` | `false` | Set to `true` only when scheduled forecast posting is wanted |
 
 ---
 
 ## See Also
 
 - [bot.md](bot.md) — imports `DISCORD_TOKEN` and `GUILD_ID`
-- [database.md](database.md) — imports `DB_PATH`
+- [database.md](database.md) — imports `DB_PATH` and `LOCATIONS_PATH`
 - [session.md](session.md) — imports `SESSION_CHANNEL_ID`
 - [forecast.md](forecast.md) — imports `SESSION_CHANNEL_ID`

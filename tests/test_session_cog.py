@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from discord import app_commands
 
-from cogs.session import SessionCog
+from cogs.session import SessionCog, SessionFlowView
 
 
 # ---------------------------------------------------------------------------
@@ -21,6 +21,34 @@ from cogs.session import SessionCog
 def cog():
     """Return a SessionCog bound to a mock bot."""
     return SessionCog(MagicMock())
+
+
+def test_location_select_uses_stable_id_and_shows_region():
+    view = SessionFlowView(
+        [
+            {
+                "id": "example-point",
+                "name": "Example Point",
+                "region": "Example Region",
+            }
+        ]
+    )
+    location_select = next(
+        item for item in view.children if getattr(item, "attr_name", None) == "location_id"
+    )
+
+    assert location_select.options[0].label == "Example Point"
+    assert location_select.options[0].value == "example-point"
+    assert location_select.options[0].description == "Example Region"
+
+
+async def test_logsession_reports_no_active_locations(cog, mock_interaction):
+    with patch("database.fetch_locations", new=AsyncMock(return_value=[])):
+        await cog.logsession.callback(cog, mock_interaction)
+
+    content = mock_interaction.response.send_message.call_args.args[0]
+    assert "No locations are currently active" in content
+    assert mock_interaction.response.send_message.call_args.kwargs["ephemeral"] is True
 
 
 # ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import config
 from cogs.session import _fmt, _guild_check, _rating_color, _rating_emoji
 from conftest import GUILD_ID_INT
 
@@ -101,3 +102,25 @@ class TestGuildCheck:
 
     def test_returns_false_for_zero(self):
         assert _guild_check(self._interaction(0)) is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("true", True),
+        ("YES", True),
+        ("1", True),
+        ("false", False),
+        ("off", False),
+        ("0", False),
+    ],
+)
+def test_optional_boolean_config(monkeypatch, value, expected):
+    monkeypatch.setenv("TEST_BOOL", value)
+    assert config._optional_bool("TEST_BOOL", not expected) is expected
+
+
+def test_optional_boolean_config_rejects_unknown_value(monkeypatch):
+    monkeypatch.setenv("TEST_BOOL", "sometimes")
+    with pytest.raises(ValueError, match="must be a boolean"):
+        config._optional_bool("TEST_BOOL", False)

@@ -1,5 +1,6 @@
 # Secrets
 .env
+.locations.json
 
 # Database (keep the data/ folder but not the db file)
 data/*.db

@@ -17,7 +17,7 @@ Stores every logged kiteboarding session. The schema avoids SQLite-specific type
 | `id` | INTEGER PRIMARY KEY | Yes | Auto-increment session ID |
 | `discord_user_id` | TEXT | Yes | Discord snowflake ID — stable even if the username changes |
 | `discord_username` | TEXT | Yes | Display name at time of logging |
-| `location` | TEXT | Yes | Spot name, selected from the `locations` table |
+| `location_id` | TEXT | Yes | Stable ID referencing `locations.id` |
 | `session_date` | TEXT | Yes | ISO 8601 date: `YYYY-MM-DD` |
 | `session_time` | TEXT | No | Session start time, e.g. `14:30` |
 | `duration_minutes` | INTEGER | No | Estimated session length in minutes |
@@ -40,31 +40,24 @@ Stores every logged kiteboarding session. The schema avoids SQLite-specific type
 
 ### `locations` Table
 
-Approved kite spots. Seeded automatically on first run. New spots can be added with a direct `INSERT`.
+Approved kite spots. A fresh database is seeded from `LOCATIONS_PATH`; later
+changes are applied explicitly with the `sync-locations` maintenance command.
 
 | Column | Type | Required | Description |
 |---|---|---|---|
-| `id` | INTEGER PRIMARY KEY | Yes | Auto-increment |
+| `id` | TEXT PRIMARY KEY | Yes | Immutable location ID from the JSON configuration |
 | `name` | TEXT UNIQUE | Yes | Display name shown in the `/logsession` dropdown |
-| `region` | TEXT | No | Sub-region label (e.g. `Seattle`, `Bellingham`) |
-| `latitude` | REAL | Yes | Used for Open-Meteo API calls in Phase 2 |
-| `longitude` | REAL | Yes | Used for Open-Meteo API calls in Phase 2 |
-| `noaa_station_id` | TEXT | No | Nearest NOAA tide station ID; `NULL` for locations without one |
+| `state` | TEXT | Yes | Two-letter state code, currently `WA` |
+| `region` | TEXT | Yes | Public region label such as Puget Sound, North, Peninsula, or Coast |
+| `skill_level` | TEXT | Yes | Location suitability: `beginner`, `independent`, or `advanced` |
+| `water_type` | TEXT | Yes | `salt` or `fresh` |
+| `active` | INTEGER | Yes | `1` for selectable locations and `0` for retained inactive locations |
+| `latitude` | REAL | Yes | Used for future Open-Meteo enrichment |
+| `longitude` | REAL | Yes | Used for future Open-Meteo enrichment |
 
-#### Seeded Locations
-
-| Name | Region | NOAA Station |
-|---|---|---|
-| Magnuson Park | Seattle | 9447130 |
-| Cama Beach | Camano Island | 9448576 |
-| Howarth Park | Everett | 9447130 |
-| Point Hudson | Port Townsend | 9444900 |
-| Titlow Beach | Tacoma | 9446484 |
-| Kopachuck State Park | Gig Harbor | 9446484 |
-| Larrabee State Park | Bellingham | 9449880 |
-| Drano Lake | Columbia Gorge | `NULL` |
-
-> **Drano Lake note:** Drano Lake is a freshwater lake on the Columbia River — tides are not applicable and `tide_height_m` will always be `NULL` for this location. Phase 2 enrichment must skip the NOAA API call when `noaa_station_id IS NULL`. See `noaa_station_id` column description above.
+The committed `.locations.example.json` contains synthetic data and documents the
+current version 2 schema. Community-specific values belong in the ignored
+`.locations.json`.
 
 ---
 
@@ -77,7 +70,11 @@ Approved kite spots. Seeded automatically on first run. New spots can be added w
 | **Signature** | `async init_db() -> None` |
 | **Called from** | `bot.py` → `KiteBot.on_ready()` |
 
-Creates the `sessions` and `locations` tables if they do not already exist (`CREATE TABLE IF NOT EXISTS`), then seeds the locations table on first run. Detects first run by checking `COUNT(*) = 0` on the locations table before inserting. Creates the `data/` directory automatically if it is missing. Safe to call on every startup.
+Creates the `sessions` and `locations` tables if they do not already exist,
+validates their shape, and loads `LOCATIONS_PATH` only when the locations table
+is empty. Existing databases are not reconciled during normal startup. An
+incompatible legacy schema raises an explicit rebuild error rather than
+attempting to guess location IDs.
 
 ---
 
@@ -88,7 +85,10 @@ Creates the `sessions` and `locations` tables if they do not already exist (`CRE
 | **Signature** | `async insert_session(data: dict) -> int` |
 | **Called from** | `cogs/session.py` → `SessionModal.on_submit()` |
 
-Inserts one row into the `sessions` table. The `data` dictionary keys must match the Phase 1 column names. Phase 2 enrichment columns (`wind_speed_actual`, `wind_direction_actual`, `tide_height_m`) are not included — they default to `NULL` and will be populated later via `UPDATE`.
+Inserts one row into the `sessions` table. The stable `location_id` is required
+and must reference an existing row in `locations`. Phase 2 enrichment columns
+(`wind_speed_actual`, `wind_direction_actual`, `tide_height_m`) are omitted —
+they default to `NULL` and will be populated later via `UPDATE`.
 
 **Returns:** The auto-assigned integer `id` of the new row.
 
@@ -136,7 +136,21 @@ Returns the top sessions in the current calendar month, filtered using SQLite's 
 | **Signature** | `async fetch_locations() -> list[dict]` |
 | **Called from** | `cogs/session.py` → `SessionCog.logsession()` |
 
-Returns all rows from the `locations` table, ordered alphabetically by name. This is the same order in which locations appear in the `/logsession` dropdown. Adding a new location via `INSERT` will make it appear in the dropdown automatically on the next command invocation — no code change required.
+By default, returns active rows from the `locations` table, ordered
+alphabetically by name. Pass `active_only=False` for operator/admin workflows
+that must include retired locations.
+
+### `sync_locations()`
+
+| | |
+|---|---|
+| **Signature** | `async sync_locations(*, dry_run: bool = False) -> LocationSyncResult` |
+| **CLI** | `python -m database sync-locations [--dry-run]` |
+
+Explicitly reconciles JSON records by immutable location ID. New IDs are added;
+known IDs may have metadata and active state updated. IDs missing from the JSON
+are retained and reported rather than deleted. Conflicting names are rejected.
+Use `--dry-run` first to review the plan without changing the database.
 
 ---
 
