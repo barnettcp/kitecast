@@ -224,25 +224,29 @@ async def test_sync_locations_adds_updates_and_preserves_missing(
 ):
     path = database.LOCATIONS_PATH
     document = {
-        "version": 1,
+        "version": 2,
         "locations": [
             {
                 "id": "example-point",
                 "name": "Renamed Example Point",
-                "region": "Updated Region",
-                "active": True,
                 "latitude": 48.1234,
                 "longitude": -122.1234,
-                "noaa_station_id": None,
+                "state": "WA",
+                "region": "Updated Region",
+                "skill_level": "independent",
+                "water_type": "salt",
+                "active": True,
             },
             {
                 "id": "new-point",
                 "name": "New Point",
+                "latitude": 48.3456,
+                "longitude": -122.3456,
+                "state": "WA",
                 "region": "New Region",
+                "skill_level": "beginner",
+                "water_type": "fresh",
                 "active": True,
-                "latitude": None,
-                "longitude": None,
-                "noaa_station_id": None,
             },
         ],
     }
@@ -267,11 +271,13 @@ async def test_sync_locations_dry_run_does_not_write(db):
         {
             "id": "new-point",
             "name": "New Point",
+            "latitude": 48.3456,
+            "longitude": -122.3456,
+            "state": "WA",
             "region": "New Region",
+            "skill_level": "beginner",
+            "water_type": "fresh",
             "active": True,
-            "latitude": None,
-            "longitude": None,
-            "noaa_station_id": None,
         }
     )
     with open(database.LOCATIONS_PATH, "w", encoding="utf-8") as file:
@@ -310,11 +316,13 @@ async def test_ordinary_startup_does_not_reconcile_changed_file(db):
         {
             "id": "new-point",
             "name": "New Point",
+            "latitude": 48.3456,
+            "longitude": -122.3456,
+            "state": "WA",
             "region": "New Region",
+            "skill_level": "beginner",
+            "water_type": "fresh",
             "active": True,
-            "latitude": None,
-            "longitude": None,
-            "noaa_station_id": None,
         }
     )
     with open(database.LOCATIONS_PATH, "w", encoding="utf-8") as file:

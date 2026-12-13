@@ -59,8 +59,10 @@ python bot.py
 ```
 
 On first run, the bot creates the SQLite database and seeds the locations
-table from `LOCATIONS_PATH`. Normal restarts do not reconcile later file
-changes.
+table from `LOCATIONS_PATH`. The version 2 location records include immutable
+ID, name, state, region, skill level, water type, active status, latitude, and
+longitude. NOAA station IDs are intentionally deferred. Normal restarts do not
+reconcile later file changes.
 
 After changing `.locations.json`, preview the explicit synchronization before
 applying it:

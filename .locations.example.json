@@ -1,14 +1,27 @@
 {
-  "version": 1,
+  "version": 2,
   "locations": [
     {
-      "id": "example-point",
-      "name": "Example Point",
+      "id": "sample-bay",
+      "name": "Sample Bay",
+      "latitude": 47.6000,
+      "longitude": -122.2200,
+      "state": "WA",
       "region": "Example Region",
-      "active": true,
-      "latitude": null,
-      "longitude": null,
-      "noaa_station_id": null
+      "skill_level": "beginner",
+      "water_type": "fresh",
+      "active": true
+    },
+    {
+      "id": "demo-point",
+      "name": "Demo Point",
+      "latitude": 47.3885,
+      "longitude": -122.3701,
+      "state": "WA",
+      "region": "Another Region",
+      "skill_level": "independent",
+      "water_type": "salt",
+      "active": true
     }
   ]
 }

@@ -11,11 +11,13 @@ def _location(**overrides):
     location = {
         "id": "example-point",
         "name": "Example Point",
-        "region": "Example Region",
-        "active": True,
         "latitude": 48.1234,
         "longitude": -122.1234,
-        "noaa_station_id": None,
+        "state": "WA",
+        "region": "Example Region",
+        "skill_level": "beginner",
+        "water_type": "salt",
+        "active": True,
     }
     location.update(overrides)
     return location
@@ -23,7 +25,7 @@ def _location(**overrides):
 
 def _write_config(tmp_path, locations=None, **overrides):
     document = {
-        "version": 1,
+        "version": 2,
         "locations": [_location()] if locations is None else locations,
     }
     document.update(overrides)
@@ -99,7 +101,9 @@ def test_duplicate_identity_fields_are_rejected(tmp_path, locations, message):
         ({"latitude": 91}, "latitude must be between"),
         ({"longitude": -181}, "longitude must be between"),
         ({"active": "yes"}, "active must be a boolean"),
-        ({"noaa_station_id": ""}, "noaa_station_id must be"),
+        ({"state": "Washington"}, "state must be a two-letter code"),
+        ({"skill_level": "expert"}, "skill_level must be one of"),
+        ({"water_type": "brackish"}, "water_type must be one of"),
     ],
 )
 def test_invalid_location_fields_are_rejected(tmp_path, overrides, message):
@@ -107,16 +111,14 @@ def test_invalid_location_fields_are_rejected(tmp_path, overrides, message):
         load_locations(_write_config(tmp_path, locations=[_location(**overrides)]))
 
 
-def test_coordinates_must_be_present_together(tmp_path):
-    with pytest.raises(LocationConfigError, match="must both be set or both be null"):
-        load_locations(
-            _write_config(tmp_path, locations=[_location(longitude=None)])
-        )
+def test_coordinates_are_required(tmp_path):
+    with pytest.raises(LocationConfigError, match="longitude must be a number"):
+        load_locations(_write_config(tmp_path, locations=[_location(longitude=None)]))
 
 
 def test_unsupported_schema_version_is_rejected(tmp_path):
     with pytest.raises(LocationConfigError, match="Unsupported locations schema"):
-        load_locations(_write_config(tmp_path, version=2))
+        load_locations(_write_config(tmp_path, version=1))
 
 
 def test_unknown_fields_are_rejected(tmp_path):
@@ -124,7 +126,7 @@ def test_unknown_fields_are_rejected(tmp_path):
         load_locations(
             _write_config(
                 tmp_path,
-                locations=[_location(preferred_wind_direction="SW")],
+                locations=[_location(noaa_station_id="9440000")],
             )
         )
 

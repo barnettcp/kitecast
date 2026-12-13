@@ -114,6 +114,8 @@ Page 1 of the `/logsession` flow. Presents four dropdowns (location, board type,
 Location options are loaded dynamically from the `locations` table at command
 invocation time. Only active locations are returned. Each option displays its
 name and region while using the immutable location ID as the select value.
+The database also retains state, skill level, water type, latitude, and
+longitude for future reporting and forecast enrichment.
 Approved catalog changes are applied with the explicit location sync command;
 normal restarts do not modify existing database rows.
 

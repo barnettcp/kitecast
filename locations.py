@@ -5,18 +5,22 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-SUPPORTED_LOCATION_SCHEMA_VERSION = 1
+SUPPORTED_LOCATION_SCHEMA_VERSION = 2
 MAX_DISCORD_SELECT_OPTIONS = 25
+SKILL_LEVELS = {"beginner", "independent", "advanced"}
+WATER_TYPES = {"salt", "fresh"}
 
 _ROOT_FIELDS = {"version", "locations"}
 _LOCATION_FIELDS = {
     "id",
     "name",
-    "region",
-    "active",
     "latitude",
     "longitude",
-    "noaa_station_id",
+    "state",
+    "region",
+    "skill_level",
+    "water_type",
+    "active",
 }
 
 
@@ -30,11 +34,13 @@ class Location:
 
     id: str
     name: str
+    latitude: float
+    longitude: float
+    state: str
     region: str
+    skill_level: str
+    water_type: str
     active: bool
-    latitude: float | None
-    longitude: float | None
-    noaa_station_id: str | None
 
     def as_dict(self) -> dict[str, Any]:
         """Return a plain dictionary suitable for database operations."""
@@ -113,35 +119,40 @@ def _parse_location(record: Any, index: int) -> Location:
 
     location_id = _required_text(record, "id", context)
     name = _required_text(record, "name", context)
+    state = _required_text(record, "state", context).upper()
+    if len(state) != 2 or not state.isalpha():
+        raise LocationConfigError(f"{context}.state must be a two-letter code")
     region = _required_text(record, "region", context)
+    skill_level = _required_text(record, "skill_level", context).lower()
+    if skill_level not in SKILL_LEVELS:
+        raise LocationConfigError(
+            f"{context}.skill_level must be one of: "
+            f"{', '.join(sorted(SKILL_LEVELS))}"
+        )
+    water_type = _required_text(record, "water_type", context).lower()
+    if water_type not in WATER_TYPES:
+        raise LocationConfigError(
+            f"{context}.water_type must be one of: "
+            f"{', '.join(sorted(WATER_TYPES))}"
+        )
 
     active = _required(record, "active", context)
     if not isinstance(active, bool):
         raise LocationConfigError(f"{context}.active must be a boolean")
 
-    latitude = _optional_coordinate(record, "latitude", -90, 90, context)
-    longitude = _optional_coordinate(record, "longitude", -180, 180, context)
-    if (latitude is None) != (longitude is None):
-        raise LocationConfigError(
-            f"{context}.latitude and {context}.longitude must both be set or both be null"
-        )
-
-    noaa_station_id = record.get("noaa_station_id")
-    if noaa_station_id is not None:
-        if not isinstance(noaa_station_id, str) or not noaa_station_id.strip():
-            raise LocationConfigError(
-                f"{context}.noaa_station_id must be a non-empty string or null"
-            )
-        noaa_station_id = noaa_station_id.strip()
+    latitude = _required_coordinate(record, "latitude", -90, 90, context)
+    longitude = _required_coordinate(record, "longitude", -180, 180, context)
 
     return Location(
         id=location_id,
         name=name,
-        region=region,
-        active=active,
         latitude=latitude,
         longitude=longitude,
-        noaa_station_id=noaa_station_id,
+        state=state,
+        region=region,
+        skill_level=skill_level,
+        water_type=water_type,
+        active=active,
     )
 
 
@@ -167,18 +178,16 @@ def _required_text(value: dict[str, Any], field: str, context: str) -> str:
     return result.strip()
 
 
-def _optional_coordinate(
+def _required_coordinate(
     value: dict[str, Any],
     field: str,
     minimum: float,
     maximum: float,
     context: str,
-) -> float | None:
+) -> float:
     coordinate = _required(value, field, context)
-    if coordinate is None:
-        return None
     if isinstance(coordinate, bool) or not isinstance(coordinate, (int, float)):
-        raise LocationConfigError(f"{context}.{field} must be a number or null")
+        raise LocationConfigError(f"{context}.{field} must be a number")
     if not minimum <= coordinate <= maximum:
         raise LocationConfigError(
             f"{context}.{field} must be between {minimum} and {maximum}"

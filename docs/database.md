@@ -47,14 +47,16 @@ changes are applied explicitly with the `sync-locations` maintenance command.
 |---|---|---|---|
 | `id` | TEXT PRIMARY KEY | Yes | Immutable location ID from the JSON configuration |
 | `name` | TEXT UNIQUE | Yes | Display name shown in the `/logsession` dropdown |
-| `region` | TEXT | Yes | Public sub-region label |
+| `state` | TEXT | Yes | Two-letter state code, currently `WA` |
+| `region` | TEXT | Yes | Public region label such as Puget Sound, North, Peninsula, or Coast |
+| `skill_level` | TEXT | Yes | Location suitability: `beginner`, `independent`, or `advanced` |
+| `water_type` | TEXT | Yes | `salt` or `fresh` |
 | `active` | INTEGER | Yes | `1` for selectable locations and `0` for retained inactive locations |
-| `latitude` | REAL | No | Used for Open-Meteo API calls when known |
-| `longitude` | REAL | No | Used for Open-Meteo API calls when known |
-| `noaa_station_id` | TEXT | No | Nearest NOAA tide station ID; `NULL` for locations without one |
+| `latitude` | REAL | Yes | Used for future Open-Meteo enrichment |
+| `longitude` | REAL | Yes | Used for future Open-Meteo enrichment |
 
 The committed `.locations.example.json` contains synthetic data and documents the
-current provisional schema. Community-specific values belong in the ignored
+current version 2 schema. Community-specific values belong in the ignored
 `.locations.json`.
 
 ---

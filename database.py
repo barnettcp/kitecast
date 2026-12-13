@@ -76,11 +76,13 @@ async def init_db() -> None:
             CREATE TABLE IF NOT EXISTS locations (
                 id              TEXT PRIMARY KEY,
                 name            TEXT    NOT NULL UNIQUE,
+                state           TEXT    NOT NULL,
                 region          TEXT    NOT NULL,
+                skill_level     TEXT    NOT NULL,
+                water_type      TEXT    NOT NULL,
                 active          INTEGER NOT NULL DEFAULT 1,
-                latitude        REAL,
-                longitude       REAL,
-                noaa_station_id TEXT
+                latitude        REAL    NOT NULL,
+                longitude       REAL    NOT NULL
             )
         """)
 
@@ -283,10 +285,12 @@ async def sync_locations(*, dry_run: bool = False) -> LocationSyncResult:
                     UPDATE locations
                     SET name = :name,
                         region = :region,
+                        state = :state,
+                        skill_level = :skill_level,
+                        water_type = :water_type,
                         active = :active,
                         latitude = :latitude,
-                        longitude = :longitude,
-                        noaa_station_id = :noaa_station_id
+                        longitude = :longitude
                     WHERE id = :id
                     """,
                     location.as_dict(),
@@ -309,7 +313,17 @@ async def sync_locations(*, dry_run: bool = False) -> LocationSyncResult:
 
 async def _validate_schema(db: aiosqlite.Connection) -> None:
     required = {
-        "locations": {"id", "name", "region", "active", "latitude", "longitude", "noaa_station_id"},
+        "locations": {
+            "id",
+            "name",
+            "state",
+            "region",
+            "skill_level",
+            "water_type",
+            "active",
+            "latitude",
+            "longitude",
+        },
         "sessions": {
             "id",
             "discord_user_id",
@@ -339,9 +353,11 @@ async def _insert_location(db: aiosqlite.Connection, location: Location) -> None
     await db.execute(
         """
         INSERT INTO locations (
-            id, name, region, active, latitude, longitude, noaa_station_id
+            id, name, state, region, skill_level, water_type, active,
+            latitude, longitude
         ) VALUES (
-            :id, :name, :region, :active, :latitude, :longitude, :noaa_station_id
+            :id, :name, :state, :region, :skill_level, :water_type, :active,
+            :latitude, :longitude
         )
         """,
         location.as_dict(),
@@ -351,11 +367,13 @@ async def _insert_location(db: aiosqlite.Connection, location: Location) -> None
 def _location_values(value: dict) -> tuple:
     return (
         value["name"],
+        value["state"],
         value["region"],
+        value["skill_level"],
+        value["water_type"],
         bool(value["active"]),
         value["latitude"],
         value["longitude"],
-        value["noaa_station_id"],
     )
 
 

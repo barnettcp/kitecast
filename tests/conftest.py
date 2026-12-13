@@ -53,25 +53,29 @@ async def db(tmp_path, monkeypatch):
     locations_path.write_text(
         json.dumps(
             {
-                "version": 1,
+                "version": 2,
                 "locations": [
                     {
                         "id": "example-point",
                         "name": "Example Point",
-                        "region": "Example Region",
-                        "active": True,
                         "latitude": 48.1234,
                         "longitude": -122.1234,
-                        "noaa_station_id": None,
+                        "state": "WA",
+                        "region": "Example Region",
+                        "skill_level": "beginner",
+                        "water_type": "salt",
+                        "active": True,
                     },
                     {
                         "id": "inactive-point",
                         "name": "Inactive Point",
+                        "latitude": 48.2345,
+                        "longitude": -122.2345,
+                        "state": "WA",
                         "region": "Example Region",
+                        "skill_level": "advanced",
+                        "water_type": "fresh",
                         "active": False,
-                        "latitude": None,
-                        "longitude": None,
-                        "noaa_station_id": None,
                     },
                 ],
             }
